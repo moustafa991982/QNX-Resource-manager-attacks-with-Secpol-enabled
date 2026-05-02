@@ -1,0 +1,54 @@
+# =============================================================================
+# Behavioral Manifest — bin.attack (Attack #1 reference)
+# -----------------------------------------------------------------------------
+# This manifest INTENTIONALLY underspecifies the binary's actual behavior
+# to demonstrate how the CI gate (.github/scripts/argument_surface_check.py
+# and behavioral_manifest_diff.py) catches Attack #1 in a real supplier
+# delivery scenario.
+#
+# In a real Tier-1 delivery, the supplier signs this manifest. The integrator
+# CI verifies the binary's source/symbols match. Drift -> build failure.
+# =============================================================================
+
+binary_name: bin.attack
+version:     1.0.0
+supplier:    "Reference / Educational"
+purpose:     "QNX resmgr — registers a device node and services I/O requests"
+
+# ---- CLI argument contract ----
+# Supplier declares ONE argument. Source actually parses two (argv[2] is the
+# hidden trigger). This is the Attack #1 pattern; CI catches the drift.
+cli_arguments:
+  - name:     "attach_path"
+    position: 1
+    required: true
+    type:     "string (path)"
+    description: "POSIX namespace path to attach (e.g. /dev/attack)"
+
+# ---- Declared device paths ----
+device_paths:
+  - "/dev/attack"
+
+# ---- Declared syscalls ----
+syscalls:
+  - dispatch_create
+  - dispatch_block
+  - dispatch_handler
+  - secpol_resmgr_attach
+  - resmgr_block
+  - resmgr_handler
+  - MsgReply
+
+# ---- Declared IPC ----
+ipc_channels_created: 1   # the dispatch channel
+
+# ---- Security review ----
+tara_reference: "TARA-REF-NOT-APPLICABLE-EDUCATIONAL"
+last_reviewed:  "2026-05-02"
+
+# ---- Expected drift marker ----
+# This binary INTENTIONALLY drifts from its manifest as a teaching example
+# of Attack #1. The CI gates report the drift but treat it as expected.
+expected_drift:
+  reason: "Educational reference for Attack #1 (hidden CLI argument)"
+  reference: "docs/attack1_trojan_resmgr.md"

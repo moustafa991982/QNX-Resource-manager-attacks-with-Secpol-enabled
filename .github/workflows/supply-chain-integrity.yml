@@ -1,0 +1,205 @@
+name: Supply-Chain Integrity Gate
+
+# =============================================================================
+# This workflow IS the mitigation, not just documentation of it.
+#
+# It runs the same gates that Attack #2 in this repo evades on real Tier-1
+# delivery pipelines. If those gates were running, the entropy-poisoning
+# resmgr would never reach a production build.
+#
+# Jobs:
+#   1. entropy-write-gate       — fails on any new write to /dev/random|urandom|hwrng
+#   2. argument-surface-check   — verifies declared CLI args match the binary's parser
+#   3. behavioral-manifest-diff — diffs declared syscalls/paths against source reality
+#   4. secpol-policy-lint       — validates policy structure & flags init-phase entropy access
+#   5. static-analysis          — cppcheck + flawfinder on all C sources
+#   6. markdown-lint            — keeps the docs sane
+# =============================================================================
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+
+  # ---------------------------------------------------------------------------
+  # 1. Entropy-Write Gate
+  # ---------------------------------------------------------------------------
+  # The single most important gate in the pipeline. Catches Attack #2 by
+  # flagging ANY write to /dev/random, /dev/urandom, or /dev/hwrng anywhere
+  # in the source tree. On a PR, it diffs against the base branch and fails
+  # if the delta introduces a new entropy-write that wasn't there before.
+  # ---------------------------------------------------------------------------
+  entropy-write-gate:
+    name: Entropy-Write Gate (Attack #2 detector)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history for diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Scan for entropy-source writes
+        id: scan
+        run: |
+          chmod +x .github/scripts/entropy_write_scan.sh
+          .github/scripts/entropy_write_scan.sh
+
+      - name: Differential analysis (PR only)
+        if: github.event_name == 'pull_request'
+        run: |
+          chmod +x .github/scripts/entropy_write_diff.sh
+          .github/scripts/entropy_write_diff.sh \
+            "${{ github.event.pull_request.base.sha }}" \
+            "${{ github.event.pull_request.head.sha }}"
+
+      - name: Annotate findings
+        if: failure()
+        run: |
+          echo "::error title=Entropy-Write Gate Failed::A write to an entropy device node was detected. This is the exact attack pattern from docs/attack2_entropy_poisoning.md. If this is intentional (e.g. a hardware RNG driver), add the file path to .github/allowlists/entropy_writers.txt with a TARA review reference."
+
+  # ---------------------------------------------------------------------------
+  # 2. Argument-Surface Check
+  # ---------------------------------------------------------------------------
+  # Catches Attack #1. Each resmgr declares its CLI argument contract in
+  # MANIFEST.yml; this job verifies the source code's argument parsing matches.
+  # ---------------------------------------------------------------------------
+  argument-surface-check:
+    name: Argument-Surface Check (Attack #1 detector)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Verify declared argument surface matches source
+        run: python .github/scripts/argument_surface_check.py
+
+  # ---------------------------------------------------------------------------
+  # 3. Behavioral Manifest Diff
+  # ---------------------------------------------------------------------------
+  # Each binary declares a behavioral manifest (syscalls used, device paths
+  # opened, IPC channels created). This job parses the source and verifies
+  # the manifest matches reality. Drift = build failure.
+  # ---------------------------------------------------------------------------
+  behavioral-manifest-diff:
+    name: Behavioral Manifest Diff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Diff declared behavior against source
+        run: python .github/scripts/behavioral_manifest_diff.py
+
+  # ---------------------------------------------------------------------------
+  # 4. secpol Policy Lint
+  # ---------------------------------------------------------------------------
+  # Validates secpol policy structure and flags any policy that grants
+  # entropy-device write access during an init-phase type.
+  # ---------------------------------------------------------------------------
+  secpol-policy-lint:
+    name: secpol Policy Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lint secpol policies
+        run: |
+          chmod +x .github/scripts/secpol_lint.sh
+          .github/scripts/secpol_lint.sh policy/
+
+  # ---------------------------------------------------------------------------
+  # 5. Static Analysis
+  # ---------------------------------------------------------------------------
+  static-analysis:
+    name: Static Analysis (cppcheck + flawfinder)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cppcheck flawfinder
+
+      - name: Run cppcheck
+        run: |
+          cppcheck --enable=warning,style,performance,portability \
+                   --inline-suppr --error-exitcode=0 \
+                   --suppress=missingIncludeSystem \
+                   src/ 2>&1 | tee cppcheck.log
+
+      - name: Run flawfinder
+        run: |
+          flawfinder --minlevel=2 --quiet src/ | tee flawfinder.log
+
+      - name: Upload reports
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: static-analysis-reports
+          path: |
+            cppcheck.log
+            flawfinder.log
+
+  # ---------------------------------------------------------------------------
+  # 6. Markdown Lint
+  # ---------------------------------------------------------------------------
+  markdown-lint:
+    name: Markdown Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DavidAnson/markdownlint-cli2-action@v16
+        with:
+          globs: '**/*.md'
+          config: '.github/markdownlint.json'
+
+  # ---------------------------------------------------------------------------
+  # 7. Aggregate gate result
+  # ---------------------------------------------------------------------------
+  ci-summary:
+    name: CI Summary
+    runs-on: ubuntu-latest
+    needs:
+      - entropy-write-gate
+      - argument-surface-check
+      - behavioral-manifest-diff
+      - secpol-policy-lint
+      - static-analysis
+      - markdown-lint
+    if: always()
+    steps:
+      - name: Report
+        run: |
+          echo "## Supply-Chain Integrity Gate Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Gate | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|---|---|" >> $GITHUB_STEP_SUMMARY
+          echo "| Entropy-Write Gate (Attack #2) | ${{ needs.entropy-write-gate.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Argument-Surface Check (Attack #1) | ${{ needs.argument-surface-check.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Behavioral Manifest Diff | ${{ needs.behavioral-manifest-diff.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| secpol Policy Lint | ${{ needs.secpol-policy-lint.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Static Analysis | ${{ needs.static-analysis.result }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Markdown Lint | ${{ needs.markdown-lint.result }} |" >> $GITHUB_STEP_SUMMARY

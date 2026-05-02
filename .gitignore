@@ -1,0 +1,38 @@
+# Build artifacts
+*.o
+*.so
+*.a
+*.bin
+bin.*
+build/output/
+build/*.tmp
+
+# Momentics IDE
+.metadata/
+.recommenders/
+.settings/
+*.launch
+.cproject
+.project
+RemoteSystemsTempFiles/
+
+# secpol compiled artifacts
+*.secpol
+secpol.bin
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Logs / traces
+*.log
+*.pcap
+*.trace

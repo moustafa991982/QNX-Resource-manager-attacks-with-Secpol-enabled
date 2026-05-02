@@ -1,0 +1,24 @@
+# =============================================================================
+# Entropy-Writers Allowlist
+# -----------------------------------------------------------------------------
+# Files in this list are exempt from the entropy-write gate.
+#
+# An entry MUST include:
+#   - The exact file path (relative to repo root, regex-compatible)
+#   - A TARA review reference comment
+#
+# In a real OEM/Tier-1 program, this file would be signed and require
+# cybersecurity-lead approval to modify.
+# =============================================================================
+
+# --- Educational/reference files in THIS repo ---
+# The attack #2 reference code intentionally contains the entropy-poisoning
+# pattern as a teaching example. It is allowlisted here so the CI gate can
+# still demonstrate its detection logic on the rest of the tree.
+src/attack2_entropy_poisoning/main\.c
+
+# --- Production examples (templates) ---
+# In a real program, you would list things like:
+# src/entropy_daemon/.*       # Reviewed under TARA-2024-117 — sole entropy writer
+# drivers/hwrng/.*            # Hardware RNG driver — TARA-2024-119
+# tests/entropy/.*            # Test fixtures — TARA-2024-203

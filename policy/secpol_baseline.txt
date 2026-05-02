@@ -1,0 +1,54 @@
+# =============================================================================
+# Baseline secpol policy — the "textbook ISO 21434 §10" implementation
+# *** VULNERABLE TO ATTACK #2 — included to demonstrate the structural gap ***
+# =============================================================================
+#
+# This policy is what an integrator would generate via `secpolgenerate` and
+# review under standard 21434 §10 process. It is correctly authored. It
+# enforces least-privilege at the spatial level. It contains the structural
+# privilege window that Attack #2 exploits.
+# =============================================================================
+
+type resmgr_init;
+type run_safe;
+
+allow resmgr_init self:ability {
+    nonroot
+    PROT_EXEC
+    MAP_FIXED
+    PROT_WRITE_AND_EXEC
+    PUBLIC_CHANNEL
+    PATHSPACE
+    settypeid:run_safe
+};
+
+allow run_safe self:ability {
+    nonroot
+    PROT_EXEC
+    PUBLIC_CHANNEL
+};
+
+# Attach rules
+allow_attach resmgr_init /...;          # broad during init (cmd-line path varies)
+# allow_attach run_safe /dev/t_rm;      # narrow post-init: ONLY its own device
+allow_attach run_safe /...;
+# Permitted transition: resmgr_init -> run_safe
+derive_type resmgr_init run run_safe;
+
+# =============================================================================
+# THE STRUCTURAL GAP
+# -----------------------------------------------------------------------------
+# Note that resmgr_init has implicit access to /dev/random because the policy
+# does not explicitly deny it. There is no "deny" rule, and no isolation of the
+# entropy device. A malicious binary running under resmgr_init can:
+#
+#   1. open("/dev/random", O_WRONLY)
+#   2. write attacker-controlled bytes (entropy contribution)
+#   3. close()
+#   4. secpol_transition_type() -> run_safe
+#
+# Post-transition, the binary is fully compliant. The damage is in the past.
+# secpol has no temporal model and cannot see what happened before transition.
+#
+# See policy/secpol_hardened.txt for the fix.
+# =============================================================================

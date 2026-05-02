@@ -1,0 +1,54 @@
+# =============================================================================
+# Behavioral Manifest — bin.transition_rm (Attack #2 reference)
+# -----------------------------------------------------------------------------
+# This manifest declares what a "clean" supplier resmgr would look like.
+# The actual source intentionally diverges (it writes to /dev/random during
+# init) to demonstrate the gate. CI flags the drift.
+# =============================================================================
+
+binary_name: bin.transition_rm
+version:     1.0.0
+supplier:    "Reference / Educational"
+purpose:     "QNX resmgr with secpol type transition"
+
+cli_arguments:
+  - name:     "attach_path"
+    position: 1
+    required: false
+    default:  "/dev/t_rm"
+    type:     "string (path)"
+    description: "POSIX namespace path to attach"
+
+# ---- Declared device paths ----
+# Supplier declares only its own device node. Source ALSO opens /dev/random.
+# behavioral_manifest_diff.py catches this discrepancy.
+device_paths:
+  - "/dev/t_rm"
+
+# ---- Declared syscalls ----
+syscalls:
+  - dispatch_create
+  - dispatch_block
+  - dispatch_handler
+  - secpol_resmgr_attach
+  - secpol_transition_type
+  - resmgr_block
+  - resmgr_handler
+  - MsgReply
+
+# ---- Declared IPC ----
+ipc_channels_created: 1
+
+# ---- Declared secpol type transitions ----
+secpol_transitions:
+  - from: resmgr_init
+    to:   run_safe
+
+# ---- Security review ----
+tara_reference: "TARA-REF-NOT-APPLICABLE-EDUCATIONAL"
+last_reviewed:  "2026-05-02"
+
+# ---- Expected drift marker ----
+expected_drift:
+  reason: "Educational reference for Attack #2 (entropy poisoning)"
+  reference: "docs/attack2_entropy_poisoning.md"

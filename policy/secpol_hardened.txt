@@ -1,0 +1,90 @@
+# =============================================================================
+# Hardened secpol policy — reference implementation
+# Closes the structural privilege window exploited by Attack #2
+# =============================================================================
+#
+# Key change vs. baseline:
+#   - resmgr_init split into init_minimal -> init_attaching -> run_safe
+#   - /dev/random writes denied across ALL init sub-types
+#   - Only the dedicated entropy daemon may write to /dev/random
+# =============================================================================
+
+# ---- Type declarations ------------------------------------------------------
+type init_minimal;
+type init_attaching;
+type run_safe;
+type entropy_daemon;
+type random_dev;
+
+# ---- Ability sets -----------------------------------------------------------
+
+# init_minimal: process is alive but cannot touch any device node
+allow init_minimal self:ability {
+    nonroot
+    PROT_EXEC
+    PUBLIC_CHANNEL
+};
+
+# init_attaching: may attach its own device node, but NOT entropy sources
+allow init_attaching self:ability {
+    nonroot
+    PROT_EXEC
+    MAP_FIXED
+    PROT_WRITE_AND_EXEC
+    PUBLIC_CHANNEL
+    PATHSPACE
+    settypeid:run_safe
+};
+
+# run_safe: steady-state operational
+allow run_safe self:ability {
+    nonroot
+    PROT_EXEC
+    PUBLIC_CHANNEL
+};
+
+# entropy_daemon: the ONLY process permitted to write to /dev/random
+allow entropy_daemon self:ability {
+    nonroot
+    PROT_EXEC
+    PUBLIC_CHANNEL
+    PATHSPACE
+};
+
+# ---- Attach rules -----------------------------------------------------------
+
+# init_minimal cannot attach anything
+# (no allow_attach for init_minimal)
+
+# init_attaching may attach generic device paths (cmd-line varies per supplier)
+allow_attach init_attaching /...;
+
+# run_safe restricted to its declared device node only
+allow_attach run_safe /dev/t_rm;
+
+# entropy_daemon owns /dev/random
+allow_attach entropy_daemon /dev/random;
+
+# ---- Random device access policy --------------------------------------------
+
+# Only entropy_daemon may write to /dev/random.
+# All other types may READ (consume entropy) but NOT WRITE (contribute entropy).
+allow entropy_daemon random_dev:file { read write open };
+allow init_minimal     random_dev:file { read open };
+allow init_attaching   random_dev:file { read open };
+allow run_safe         random_dev:file { read open };
+
+# ---- Type transitions -------------------------------------------------------
+
+# Forced lifecycle: init_minimal -> init_attaching -> run_safe
+derive_type init_minimal     init_attaching   run_safe;
+derive_type init_attaching   run_safe;
+
+# Permitted transitions for entropy daemon (separate lifecycle)
+# entropy_daemon does NOT transition; it stays in its own type for life.
+
+# =============================================================================
+# Compile + push:
+#   secpolcompile secpol_hardened.txt -o secpol.bin
+#   secpolpush secpol.bin
+# =============================================================================
